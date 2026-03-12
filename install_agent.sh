@@ -1,5 +1,7 @@
 #!/bin/bash
-# install_agent.sh — installs a launchd agent that runs zillow_rss.py every hour
+# install_agent.sh — installs a launchd agent that runs scheduler.py
+# The scheduler fetches at randomized intervals (7, 23, 30, 47, 62 min)
+# launchd keeps it alive with KeepAlive=true so it restarts on crash/reboot.
 # Run once after setup.sh:  bash install_agent.sh
 
 set -euo pipefail
@@ -32,14 +34,14 @@ cat > "$PLIST_DEST" <<PLIST
     <key>ProgramArguments</key>
     <array>
         <string>${VENV_PYTHON}</string>
-        <string>${SCRIPT_DIR}/zillow_rss.py</string>
+        <string>${SCRIPT_DIR}/scheduler.py</string>
     </array>
 
-    <!-- Run every hour (3600 seconds) -->
-    <key>StartInterval</key>
-    <integer>3600</integer>
+    <!-- KeepAlive restarts the scheduler if it crashes or after a reboot -->
+    <key>KeepAlive</key>
+    <true/>
 
-    <!-- Also run immediately when the agent is loaded -->
+    <!-- Start as soon as the agent is loaded -->
     <key>RunAtLoad</key>
     <true/>
 
@@ -62,13 +64,15 @@ echo "==> Loading launchd agent..."
 launchctl load "$PLIST_DEST"
 
 echo ""
-echo "==> Agent installed and running!"
+echo "==> Agent installed!"
 echo ""
-echo "It will fetch Zillow data every hour and update:"
-echo "    $SCRIPT_DIR/feed.xml"
+echo "scheduler.py is now running in the background."
+echo "It will fetch Zillow at random intervals (7, 23, 30, 47, 62 min)"
+echo "and update:  $SCRIPT_DIR/feed.xml"
 echo ""
 echo "Useful commands:"
-echo "  Check status:  launchctl list | grep zillow"
-echo "  View log:      tail -f $SCRIPT_DIR/zillow_rss.log"
-echo "  Uninstall:     launchctl unload $PLIST_DEST && rm $PLIST_DEST"
+echo "  Check running:  launchctl list | grep zillow"
+echo "  Scheduler log:  tail -f $SCRIPT_DIR/scheduler.log"
+echo "  Fetch log:      tail -f $SCRIPT_DIR/zillow_rss.log"
+echo "  Uninstall:      launchctl unload $PLIST_DEST && rm $PLIST_DEST"
 echo ""

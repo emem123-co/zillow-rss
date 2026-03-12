@@ -2,56 +2,94 @@
 
 Monitors Zillow for **new listings** and **price/status changes** in ZIP codes
 **45230, 45255, 45244** and writes a standard RSS 2.0 feed you can subscribe to
-in any RSS reader on your Mac.
+in any RSS reader — on your Mac or your phone.
 
 ---
 
 ## How it works
 
-1. Every hour `zillow_rss.py` fetches the Zillow search page for each ZIP code
-   and parses the embedded JSON data.
-2. It compares results against `state.json` (saved from the previous run) to
-   detect new listings and any price or status changes.
-3. New events are prepended to `feed.xml` (RSS 2.0). Your RSS reader picks up
-   the updated file automatically.
+1. `scheduler.py` runs continuously in the background, sleeping for a
+   randomly-ordered sequence of intervals — **7, 23, 30, 47, and 62 minutes**
+   — to mimic organic human browsing patterns.
+2. At each interval it calls `zillow_rss.py`, which fetches the Zillow search
+   page for each ZIP code and parses the embedded JSON.
+3. New listings and price/status changes are prepended to `feed.xml` (RSS 2.0).
+4. Your RSS reader picks up the updated file.
 
 ---
 
-## Quick start
+## Quick start — your Mac laptop
 
 **Requirements:** macOS with Python 3.9+
+Open **Terminal.app** (or iTerm) and run:
 
 ```bash
-# 1. Clone / navigate to the project folder
+# Navigate into the project folder (adjust path as needed)
 cd ~/zillow-rss
 
-# 2. One-time setup (creates venv, installs deps, runs first fetch)
+# Step 1 — one-time setup: creates .venv, installs deps, builds initial feed
 bash setup.sh
 
-# 3. Install the hourly launchd agent (runs automatically in the background)
+# Step 2 — install the background agent (starts automatically, survives reboots)
 bash install_agent.sh
 ```
 
-After `setup.sh` completes, open your RSS reader and subscribe to the feed as a
-local file:
+### "Which username?"
+
+The username is your **macOS account name** — the short name shown in
+System Settings → Users & Groups, or run this in Terminal to see it:
+
+```bash
+whoami
+```
+
+So if `whoami` prints `jsmith`, your feed path is:
+
+```
+file:///Users/jsmith/zillow-rss/feed.xml
+```
+
+---
+
+## Subscribe in an RSS reader
+
+### On your Mac
+
+Add the feed as a local file in any reader:
 
 ```
 file:///Users/YOUR_USERNAME/zillow-rss/feed.xml
 ```
 
-Replace `YOUR_USERNAME` with your macOS username, or copy the exact path printed
-by `setup.sh`.
+| App | How to add |
+|-----|------------|
+| **NetNewsWire** (free) | File → New Feed → paste the path above |
+| **Reeder** | + → Add Feed → paste the path |
+| **Vienna** (free) | File → Subscribe to Feed → paste the path |
 
----
+### On your iPhone / Android
 
-## RSS reader recommendations (macOS)
+Local files aren't directly reachable from a phone, but you can serve the
+feed over your home WiFi in one step:
 
-| App | How to add a local file feed |
-|-----|------------------------------|
-| **NetNewsWire** (free) | File → New Feed → paste `file:///…/feed.xml` |
-| **Reeder** | + → Add Feed → paste path |
-| **Vienna** (free) | File → Subscribe to Feed → paste path |
-| **Any reader with HTTP** | Run `python3 -m http.server 8765` in the project dir and subscribe to `http://localhost:8765/feed.xml` |
+```bash
+bash serve.sh
+```
+
+That prints a URL like `http://192.168.1.42:8765/feed.xml` — paste that into
+any mobile RSS reader while your phone is on the same WiFi network.
+
+**Leave `serve.sh` running** in a Terminal tab whenever you want mobile access
+(or open it only when you want to refresh).
+
+Recommended mobile RSS apps:
+
+| App | Platform | Notes |
+|-----|----------|-------|
+| **NetNewsWire** | iOS (free) | Add feed → paste the `http://…` URL |
+| **Reeder** | iOS | + → Add Feed |
+| **Feeder** | Android (free) | + → Add by URL |
+| **Inoreader** | iOS / Android | + → Add feed URL |
 
 ---
 
@@ -59,37 +97,33 @@ by `setup.sh`.
 
 ```
 zillow-rss/
-├── zillow_rss.py      # main script — fetcher, change detector, RSS writer
-├── requirements.txt   # Python dependencies
+├── zillow_rss.py      # fetcher + change detector + RSS writer
+├── scheduler.py       # randomized-interval loop (7, 23, 30, 47, 62 min)
+├── serve.sh           # serves feed.xml over HTTP for phone access
+├── requirements.txt   # Python deps (requests, beautifulsoup4, lxml)
 ├── setup.sh           # one-time setup
-├── install_agent.sh   # installs hourly launchd background agent
-├── feed.xml           # generated RSS feed (created on first run)
-├── state.json         # persisted listing data (created on first run)
-└── zillow_rss.log     # rolling log
+├── install_agent.sh   # installs launchd background agent
+├── feed.xml           # generated RSS feed  ← subscribe to this
+├── state.json         # persisted listing data for change detection
+├── zillow_rss.log     # per-fetch log
+└── scheduler.log      # scheduler timing log
 ```
 
 ---
 
-## Manual usage
-
-Run on demand at any time:
+## Monitoring & management
 
 ```bash
-./.venv/bin/python zillow_rss.py
-```
-
----
-
-## Launchd agent management
-
-```bash
-# Check if agent is running
+# Is the agent running?
 launchctl list | grep zillow
 
-# Tail the log
+# Watch the scheduler decide when to fetch next
+tail -f scheduler.log
+
+# Watch individual fetch runs
 tail -f zillow_rss.log
 
-# Uninstall agent
+# Uninstall the background agent
 launchctl unload ~/Library/LaunchAgents/com.user.zillow-rss.plist
 rm ~/Library/LaunchAgents/com.user.zillow-rss.plist
 ```
@@ -98,32 +132,42 @@ rm ~/Library/LaunchAgents/com.user.zillow-rss.plist
 
 ## Troubleshooting
 
-**Feed is empty / no listings found**
-Zillow uses bot-detection. If requests are blocked you will see a warning in the
-log. Try:
-- Increasing `DELAY_SECS` in `zillow_rss.py` (e.g. `8` or `10`)
-- Running the script less frequently — edit `StartInterval` in the installed
-  plist at `~/Library/LaunchAgents/com.user.zillow-rss.plist`
-  (`7200` = every 2 hours, `14400` = every 4 hours)
-- Running while on a residential network (not a VPN or datacenter IP)
+**No listings / blocked requests**
+
+Zillow uses bot-detection. If you see warnings in `zillow_rss.log`, try:
+- The randomized intervals already help significantly
+- Increase `DELAY_SECS` in `zillow_rss.py` (default `4` — try `6` or `8`)
+- Make sure you are on a residential network, not a VPN or datacenter IP
 
 **Page structure changed**
-Zillow occasionally restructures their Next.js page data. If `__NEXT_DATA__`
-paths break, the fix is usually a one-line path update in `_extract_listings()`
-in `zillow_rss.py`.
 
-**Feed not updating in RSS reader**
-Most readers cache aggressively. Force-refresh, or check that `zillow_rss.log`
-shows a successful recent run.
+If `__NEXT_DATA__` parsing breaks after a Zillow site update, the fix is
+usually a one-line path change in `_extract_listings()` in `zillow_rss.py`.
+
+**Feed not refreshing in RSS reader**
+
+Most readers cache aggressively. Force-refresh, or check that `scheduler.log`
+shows recent fetch activity.
 
 ---
 
 ## Configuration
 
-Edit the top of `zillow_rss.py`:
+Edit the top of each file to adjust behavior:
 
+**`scheduler.py`**
+```python
+INTERVALS_MINUTES = [7, 23, 30, 47, 62]   # pool of intervals (minutes)
+```
+
+**`zillow_rss.py`**
 ```python
 ZIP_CODES   = ["45230", "45255", "45244"]   # ZIP codes to monitor
-MAX_ITEMS   = 200                            # max items kept in feed
-DELAY_SECS  = 4                             # seconds between each ZIP request
+MAX_ITEMS   = 200                            # max items kept in the feed
+DELAY_SECS  = 4                             # pause between ZIP requests
+```
+
+**`serve.sh`**
+```bash
+PORT=8765   # change if this port is already in use
 ```
